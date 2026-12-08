@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CueCraft 3D — 真实物理台球模拟</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="canvas-container"></div>
+
+      <!-- Top HUD Bar -->
+      <header id="top-bar">
+        <div class="hud-panel brand-card">
+          <div class="brand-logo" aria-hidden="true"></div>
+          <div>
+            <div class="brand-title">CueCraft 3D</div>
+            <div class="brand-sub" id="brand-sub">真实3D台球物理引擎</div>
+          </div>
+        </div>
+
+        <div class="hud-panel scoreboard">
+          <div class="player-slot active" id="p0-slot">
+            <div class="player-name">
+              <span class="turn-dot"></span>
+              <span id="p0-name">玩家 1</span>
+            </div>
+            <div class="player-group-label" id="p0-group">开放球局</div>
+            <div class="ball-rack-mini" id="p0-balls"></div>
+          </div>
+
+          <div class="mode-badge">
+            <div class="mode-pill" id="mode-pill">中式/美式 8球</div>
+            <div class="shot-counter" id="shot-counter">第 0 杆</div>
+          </div>
+
+          <div class="player-slot right" id="p1-slot">
+            <div class="player-name">
+              <span id="p1-name">AI 对手</span>
+              <span class="turn-dot"></span>
+            </div>
+            <div class="player-group-label" id="p1-group">开放球局</div>
+            <div class="ball-rack-mini" id="p1-balls"></div>
+          </div>
+        </div>
+
+        <div class="hud-panel top-actions">
+          <button class="btn" id="btn-camera" title="C">🎥 <span id="lbl-camera">击球视角</span></button>
+          <button class="btn" id="btn-ball-in-hand" style="display: none;">✋ <span id="lbl-bih">摆母球</span></button>
+          <button class="btn" id="btn-slowmo">⏱ <span id="lbl-slowmo">慢动作</span></button>
+          <button class="btn" id="btn-mute">🔊</button>
+          <button class="btn" id="btn-settings">⚙ <span id="lbl-settings">设置</span></button>
+          <button class="btn" id="btn-help">?</button>
+        </div>
+      </header>
+
+      <!-- Status Notification Banner -->
+      <div class="hud-panel" id="status-banner">开球！拖动画面瞄准，按住空格或拖动右侧力度条出杆。</div>
+
+      <!-- Settings Drawer -->
+      <aside class="hud-panel" id="settings-drawer">
+        <div class="panel-header">
+          <span id="lbl-drawer-title">比赛与模拟设置</span>
+          <button class="btn" id="btn-locale">EN / 中</button>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label" id="lbl-mode">游戏模式</div>
+          <div class="segmented">
+            <button class="btn active" data-mode="8ball" id="mode-8ball">8球</button>
+            <button class="btn" data-mode="9ball" id="mode-9ball">9球</button>
+            <button class="btn" data-mode="practice" id="mode-practice">练习室</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label" id="lbl-opponent">对战模式</div>
+          <div class="segmented">
+            <button class="btn active" data-opp="ai" id="opp-ai">人机对战</button>
+            <button class="btn" data-opp="local" id="opp-local">本地双人</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label" id="lbl-ai-diff">AI 难度</div>
+          <div class="segmented">
+            <button class="btn" data-diff="easy" id="diff-easy">休闲</button>
+            <button class="btn active" data-diff="medium" id="diff-medium">俱乐部</button>
+            <button class="btn" data-diff="pro" id="diff-pro">职业</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label" id="lbl-cloth">台呢颜色</div>
+          <div class="segmented">
+            <button class="btn active" data-cloth="tournament_blue" id="cloth-blue">赛用蓝</button>
+            <button class="btn" data-cloth="classic_green" id="cloth-green">经典绿</button>
+            <button class="btn" data-cloth="burgundy" id="cloth-red">酒红</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label" id="lbl-assist">瞄准辅助线</div>
+          <div class="segmented">
+            <button class="btn active" data-assist="full" id="assist-full">完整</button>
+            <button class="btn" data-assist="short" id="assist-short">短线</button>
+            <button class="btn" data-assist="off" id="assist-off">拟真关闭</button>
+          </div>
+        </div>
+
+        <button class="btn primary" id="btn-restart" style="justify-content: center;">🔄 <span id="lbl-restart">重新开局 / 重新摆球</span></button>
+      </aside>
+
+      <!-- Bottom Left: Spin & Cue Elevation Panel -->
+      <section class="hud-panel" id="spin-panel">
+        <div class="panel-header">
+          <span id="lbl-spin-title">母球打点 & 加塞</span>
+          <button class="btn" id="btn-spin-reset" style="padding: 2px 8px; font-size: 11px;">归中</button>
+        </div>
+
+        <div class="spin-pad-wrap">
+          <div id="spin-pad" title="点击或拖动设置高杆/低杆/左右塞">
+            <div class="spin-crosshair-h"></div>
+            <div class="spin-crosshair-v"></div>
+            <div class="spin-miscue-ring"></div>
+            <div id="spin-dot"></div>
+          </div>
+          <div class="spin-readout">
+            <div><span id="lbl-vert-spin">高低杆:</span> <strong id="val-vert-spin">中杆</strong></div>
+            <div><span id="lbl-side-spin">加塞:</span> <strong id="val-side-spin">无塞</strong></div>
+            <div style="font-size: 10px; opacity: 0.78;" id="lbl-miscue-hint">红虚线外易滑杆</div>
+          </div>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label">
+            <span id="lbl-elevation">球杆仰角 (扎杆弧线)</span>
+            <strong id="val-elevation">0°</strong>
+          </div>
+          <input type="range" id="elevation-slider" min="0" max="45" step="1" value="0" />
+        </div>
+
+        <div class="chalk-row">
+          <button class="btn" id="btn-chalk" style="padding: 4px 9px; font-size: 11px;">🟦 <span id="lbl-chalk">擦巧粉 (K)</span></button>
+          <div class="chalk-bar-track">
+            <div id="chalk-bar-fill"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bottom Center: Live Shot Telemetry -->
+      <section class="hud-panel" id="telemetry-bar">
+        <div class="tele-item">
+          <span class="tele-label" id="lbl-cut">切角</span>
+          <span class="tele-val" id="tele-cut">--</span>
+        </div>
+        <div class="tele-item">
+          <span class="tele-label" id="lbl-speed">初速</span>
+          <span class="tele-val" id="tele-speed">--</span>
+        </div>
+        <div class="tele-item">
+          <span class="tele-label" id="lbl-rpm-v">高低转</span>
+          <span class="tele-val" id="tele-rpm-v">--</span>
+        </div>
+        <div class="tele-item">
+          <span class="tele-label" id="lbl-rpm-s">侧旋转</span>
+          <span class="tele-val" id="tele-rpm-s">--</span>
+        </div>
+      </section>
+
+      <!-- Bottom Right: Power Stroke Bar -->
+      <section class="hud-panel" id="power-panel">
+        <div class="power-title" id="lbl-power">拉杆出球</div>
+        <div id="power-track" title="向下或向上拖动蓄力，松手即出杆">
+          <div id="power-fill"></div>
+        </div>
+        <div id="power-pct">0%</div>
+      </section>
+
+      <!-- Help Modal -->
+      <div class="modal-backdrop" id="help-modal">
+        <div class="hud-panel modal-card">
+          <div class="modal-title" id="help-title">操作指南 & 物理特性</div>
+          <div class="modal-body" id="help-body">
+            <div class="shortcut-grid">
+              <span class="kbd">左键拖动</span><span>水平旋转瞄准方向，上下微调视角俯仰</span>
+              <span class="kbd">Shift + 拖动</span><span>5倍超精细微调瞄准</span>
+              <span class="kbd">A / D / ← / →</span><span>键盘精准旋转瞄准</span>
+              <span class="kbd">长按 Space</span><span>平滑蓄力，松开即击球（Esc 取消）</span>
+              <span class="kbd">右侧力度条</span><span>按住拖动拉杆蓄力，松手出杆</span>
+              <span class="kbd">滚轮 / 右键</span><span>缩放距离 / 自由环绕观察球台</span>
+              <span class="kbd">C</span><span>切换视角（击球 / 俯视战术 / 自由环绕）</span>
+              <span class="kbd">K</span><span>给皮头擦巧粉，防止强加塞时滑杆</span>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button class="btn primary" id="btn-help-close">开始打球</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Winner Modal -->
+      <div class="modal-backdrop" id="win-modal">
+        <div class="hud-panel modal-card">
+          <div class="modal-title" id="win-title">比赛结束</div>
+          <div class="modal-body" id="win-desc"></div>
+          <div class="modal-actions">
+            <button class="btn" id="btn-win-close">查看台面</button>
+            <button class="btn primary" id="btn-win-rematch">再来一局</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
