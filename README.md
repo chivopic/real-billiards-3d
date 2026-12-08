@@ -4,6 +4,8 @@
 
 **在浏览器里打一局手感在线的 3D 台球。**
 
+**简体中文** · [English](./README.en.md)
+
 [![在线试玩](https://img.shields.io/badge/在线试玩-real--billiards--3d.vercel.app-000000?logo=vercel&logoColor=white)](https://real-billiards-3d.vercel.app)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fchivopic%2Freal-billiards-3d)

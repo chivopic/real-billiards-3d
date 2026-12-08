@@ -296,6 +296,11 @@ body {
   filter: brightness(1.1);
 }
 
+.btn-github {
+  text-decoration: none;
+  padding: 6px 9px;
+}
+
 /* Status Banner */
 #status-banner {
   position: absolute;
