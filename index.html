@@ -2,7 +2,11 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0b0f16" />
     <title>CueCraft 3D — 真实物理台球模拟</title>
   </head>
   <body>
@@ -45,6 +49,7 @@
         </div>
 
         <div class="hud-panel top-actions">
+          <button class="btn" id="btn-fine-aim" title="Shift">🎯 <span id="lbl-fine">微调</span></button>
           <button class="btn" id="btn-camera" title="C">🎥 <span id="lbl-camera">击球视角</span></button>
           <button class="btn" id="btn-ball-in-hand" style="display: none;">✋ <span id="lbl-bih">摆母球</span></button>
           <button class="btn" id="btn-slowmo">⏱ <span id="lbl-slowmo">慢动作</span></button>
@@ -56,6 +61,16 @@
 
       <!-- Status Notification Banner -->
       <div class="hud-panel" id="status-banner">开球！拖动画面瞄准，按住空格或拖动右侧力度条出杆。</div>
+
+      <!-- Touch Confirm Ball-in-Hand Floating Button -->
+      <button class="btn primary" id="btn-confirm-bih" style="display: none;">✓ <span id="lbl-confirm-bih">确认摆放母球</span></button>
+
+      <!-- Mobile Compact Spin Trigger Button (shows live hit point!) -->
+      <button id="btn-mobile-spin" aria-label="母球打点与加塞" title="母球打点 & 加塞">
+        <span class="mobile-spin-cross-h"></span>
+        <span class="mobile-spin-cross-v"></span>
+        <span id="mobile-spin-dot"></span>
+      </button>
 
       <!-- Settings Drawer -->
       <aside class="hud-panel" id="settings-drawer">

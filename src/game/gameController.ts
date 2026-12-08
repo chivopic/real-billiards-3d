@@ -62,23 +62,29 @@ export class GameController {
   private pendingShotPower = 0;
   private strokePullback = 0;
 
-  // Pointer drag state on 3D canvas
+  // Pointer & multi-touch state on 3D canvas
   private isDraggingAim = false;
   private isDraggingOrbit = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
   private shiftHeld = false;
+  public fineAimMode = false;
   private keysHeld = new Set<string>();
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private lastPinchDist = 0;
+  private lastPinchCenterY = 0;
 
-  // Ball-in-hand hover cursor
+  // Ball-in-hand hover / touch drag cursor
   private hoverPlaceX: number = TABLE.HEAD_STRING_X;
   private hoverPlaceZ = 0;
   private hoverPlaceValid = true;
+  private isDraggingBallInHand = false;
 
-  // AI timer
+  // AI timer & dirty-cached aim preview
   private aiTimeoutId: number | null = null;
   private lastTelemetry: ShotTelemetry | null = null;
   private lastAimPreview: AimPreviewResult | null = null;
+  private cachedPreviewKey = '';
 
   // Animation loop
   private rafId = 0;
@@ -87,10 +93,16 @@ export class GameController {
   // Cached DOM references
   private canvasContainer: HTMLElement;
   private onStateRender?: () => void;
+  private onFastTick?: (power: number, cutAngleDeg: number | null) => void;
 
-  constructor(canvasContainer: HTMLElement, onStateRender?: () => void) {
+  constructor(
+    canvasContainer: HTMLElement,
+    onStateRender?: () => void,
+    onFastTick?: (power: number, cutAngleDeg: number | null) => void
+  ) {
     this.canvasContainer = canvasContainer;
     this.onStateRender = onStateRender;
+    this.onFastTick = onFastTick;
     this.physics = new BilliardsPhysicsEngine();
     this.scene3d = new BilliardsScene(canvasContainer, this.physics.geometry, this.settings.clothTheme);
     this.sound = new SoundEngine();
@@ -127,10 +139,35 @@ export class GameController {
     this.strokePullback = 0;
     this.strokeAnimActive = false;
     this.lastTelemetry = null;
+    this.cachedPreviewKey = '';
 
     this.scene3d.syncBalls(this.physics.balls);
     this.autoAimAtNearestLegalBall();
     this.notifyUI();
+  }
+
+  public toggleFineAim(): boolean {
+    this.fineAimMode = !this.fineAimMode;
+    this.notifyUI();
+    return this.fineAimMode;
+  }
+
+  public confirmBallInHand(): boolean {
+    if (!this.match.ballInHand || !this.canHumanInteract()) return false;
+    if (!this.hoverPlaceValid) return false;
+    this.physics.placeCueBall(this.hoverPlaceX, this.hoverPlaceZ);
+    this.match.ballInHand = false;
+    this.match.behindHeadString = false;
+    this.isDraggingBallInHand = false;
+    this.cachedPreviewKey = '';
+    this.scene3d.syncBalls(this.physics.balls);
+    this.autoAimAtNearestLegalBall();
+    this.notifyUI();
+    return true;
+  }
+
+  public isHoverPlaceValid(): boolean {
+    return this.hoverPlaceValid;
   }
 
   public setClothTheme(theme: ClothTheme): void {
@@ -243,7 +280,7 @@ export class GameController {
     this.isDraggingPower = true;
     this.currentPower = Math.max(0, Math.min(1, normalizedPower));
     this.strokePullback = this.currentPower * 0.36;
-    this.notifyUI();
+    this.notifyFastTick();
   }
 
   public releasePowerDrag(): void {
@@ -254,7 +291,7 @@ export class GameController {
     } else {
       this.currentPower = 0;
       this.strokePullback = 0;
-      this.notifyUI();
+      this.notifyFastTick();
     }
   }
 
@@ -407,6 +444,33 @@ export class GameController {
     }, 620);
   }
 
+  private updateBallInHandFromScreen(clientX: number, clientY: number, isTouch: boolean): void {
+    // Slightly offset touch point upward so fingertip doesn't cover the cue ball
+    const pt = this.scene3d.screenToTableXZ(clientX, isTouch ? clientY - 26 : clientY);
+    if (!pt) return;
+    const clampedX = Math.max(
+      -TABLE.HALF_LENGTH + 0.032,
+      Math.min(
+        this.match.behindHeadString ? TABLE.HEAD_STRING_X - 0.002 : TABLE.HALF_LENGTH - 0.032,
+        pt.x
+      )
+    );
+    const clampedZ = Math.max(
+      -TABLE.HALF_WIDTH + 0.032,
+      Math.min(TABLE.HALF_WIDTH - 0.032, pt.z)
+    );
+    this.hoverPlaceX = clampedX;
+    this.hoverPlaceZ = clampedZ;
+    this.hoverPlaceValid = this.physics.isValidBallPosition(
+      clampedX,
+      clampedZ,
+      0,
+      this.match.behindHeadString
+    );
+    this.physics.placeCueBall(clampedX, clampedZ);
+    this.scene3d.syncBalls(this.physics.balls);
+  }
+
   private bindCanvasAndKeyboardEvents(): void {
     const dom = this.scene3d.renderer.domElement;
 
@@ -414,19 +478,32 @@ export class GameController {
 
     dom.addEventListener('pointerdown', (e) => {
       this.sound.unlock();
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      // Two-finger pinch gesture on touch devices -> zoom & pitch
+      if (this.activePointers.size === 2) {
+        this.isDraggingAim = false;
+        this.isDraggingOrbit = false;
+        this.isDraggingBallInHand = false;
+        const pts = Array.from(this.activePointers.values());
+        this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        this.lastPinchCenterY = 0.5 * (pts[0].y + pts[1].y);
+        return;
+      }
+
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
+      const isTouch = e.pointerType === 'touch';
 
-      // Ball-in-hand click placement
+      // Ball-in-hand placement: mouse clicks confirm immediately; touch drags smoothly first
       if (e.button === 0 && this.match.ballInHand && this.canHumanInteract()) {
-        const pt = this.scene3d.screenToTableXZ(e.clientX, e.clientY);
-        if (pt && this.physics.isValidBallPosition(pt.x, pt.z, 0, this.match.behindHeadString)) {
-          this.physics.placeCueBall(pt.x, pt.z);
-          this.match.ballInHand = false;
-          this.match.behindHeadString = false;
-          this.scene3d.syncBalls(this.physics.balls);
-          this.autoAimAtNearestLegalBall();
+        this.updateBallInHandFromScreen(e.clientX, e.clientY, isTouch);
+        if (isTouch) {
+          this.isDraggingBallInHand = true;
+          dom.setPointerCapture(e.pointerId);
           this.notifyUI();
+        } else {
+          this.confirmBallInHand();
         }
         return;
       }
@@ -439,13 +516,12 @@ export class GameController {
         return;
       }
 
-      // Left mouse -> aim cue
+      // Left mouse / single touch -> aim cue
       if (e.button === 0 && this.canHumanInteract()) {
         this.isDraggingAim = true;
         this.canvasContainer.classList.add('dragging');
         dom.setPointerCapture(e.pointerId);
 
-        // In top-down view, clicking/dragging directly points cue toward cursor
         if (this.scene3d.cameraMode === 'top') {
           this.pointAimTowardScreen(e.clientX, e.clientY);
         }
@@ -453,38 +529,50 @@ export class GameController {
     });
 
     dom.addEventListener('pointermove', (e) => {
+      if (this.activePointers.has(e.pointerId)) {
+        this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+
+      // Multi-touch pinch zoom + vertical pitch tilt
+      if (this.activePointers.size === 2) {
+        const pts = Array.from(this.activePointers.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const centerY = 0.5 * (pts[0].y + pts[1].y);
+        const dPinch = (this.lastPinchDist - dist) * 0.0055;
+        const dTilt = (centerY - this.lastPinchCenterY) * 0.004;
+        this.lastPinchDist = dist;
+        this.lastPinchCenterY = centerY;
+
+        if (this.scene3d.cameraMode === 'free') {
+          this.scene3d.freeDistance = Math.max(1.3, Math.min(4.6, this.scene3d.freeDistance + dPinch));
+          this.scene3d.freePitch = Math.max(0.16, Math.min(1.42, this.scene3d.freePitch + dTilt));
+        } else {
+          this.scene3d.shooterDistance = Math.max(
+            0.78,
+            Math.min(2.35, this.scene3d.shooterDistance + dPinch)
+          );
+          this.scene3d.shooterPitch = Math.max(
+            0.12,
+            Math.min(1.18, this.scene3d.shooterPitch + dTilt)
+          );
+        }
+        return;
+      }
+
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
+      const isTouch = e.pointerType === 'touch';
 
       if (this.match.ballInHand && this.canHumanInteract()) {
-        const pt = this.scene3d.screenToTableXZ(e.clientX, e.clientY);
-        if (pt) {
-          const clampedX = Math.max(
-            -TABLE.HALF_LENGTH + 0.032,
-            Math.min(
-              this.match.behindHeadString ? TABLE.HEAD_STRING_X - 0.002 : TABLE.HALF_LENGTH - 0.032,
-              pt.x
-            )
-          );
-          const clampedZ = Math.max(
-            -TABLE.HALF_WIDTH + 0.032,
-            Math.min(TABLE.HALF_WIDTH - 0.032, pt.z)
-          );
-          this.hoverPlaceX = clampedX;
-          this.hoverPlaceZ = clampedZ;
-          this.hoverPlaceValid = this.physics.isValidBallPosition(
-            clampedX,
-            clampedZ,
-            0,
-            this.match.behindHeadString
-          );
-          this.physics.placeCueBall(clampedX, clampedZ);
-          this.scene3d.syncBalls(this.physics.balls);
+        if (!isTouch || this.isDraggingBallInHand) {
+          this.updateBallInHandFromScreen(e.clientX, e.clientY, isTouch);
         }
         return;
       }
+
+      const isFine = this.shiftHeld || this.fineAimMode;
 
       if (this.isDraggingOrbit) {
         if (this.scene3d.cameraMode === 'free') {
@@ -495,7 +583,7 @@ export class GameController {
             0.12,
             Math.min(1.18, this.scene3d.shooterPitch + dy * 0.0045)
           );
-          const speed = this.shiftHeld ? 0.0012 : 0.0042;
+          const speed = isFine ? 0.001 : 0.0042;
           this.aimAngle += dx * speed;
         }
         return;
@@ -505,7 +593,8 @@ export class GameController {
         if (this.scene3d.cameraMode === 'top') {
           this.pointAimTowardScreen(e.clientX, e.clientY);
         } else {
-          const sensitivity = this.shiftHeld ? 0.00085 : 0.0042;
+          const baseSens = isTouch ? 0.0052 : 0.0042;
+          const sensitivity = isFine ? baseSens * 0.2 : baseSens;
           this.aimAngle += dx * sensitivity;
           this.scene3d.shooterPitch = Math.max(
             0.12,
@@ -515,10 +604,14 @@ export class GameController {
       }
     });
 
-    const endDrag = () => {
-      this.isDraggingAim = false;
-      this.isDraggingOrbit = false;
-      this.canvasContainer.classList.remove('dragging');
+    const endDrag = (e: PointerEvent) => {
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size === 0) {
+        this.isDraggingAim = false;
+        this.isDraggingOrbit = false;
+        this.isDraggingBallInHand = false;
+        this.canvasContainer.classList.remove('dragging');
+      }
     };
     dom.addEventListener('pointerup', endDrag);
     dom.addEventListener('pointercancel', endDrag);
@@ -602,6 +695,14 @@ export class GameController {
     this.onStateRender?.();
   }
 
+  private notifyFastTick(): void {
+    const cut =
+      this.lastAimPreview && this.lastAimPreview.hitType === 'ball'
+        ? this.lastAimPreview.cutAngleDeg
+        : null;
+    this.onFastTick?.(this.currentPower, cut);
+  }
+
   private loop = (now: number): void => {
     this.rafId = requestAnimationFrame(this.loop);
     const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
@@ -609,7 +710,7 @@ export class GameController {
 
     // 1) Keyboard precision aiming (ArrowLeft/Right or A/D)
     if (this.canHumanInteract() && !this.match.ballInHand) {
-      const aimRate = this.shiftHeld ? 0.18 : 1.05;
+      const aimRate = this.shiftHeld || this.fineAimMode ? 0.18 : 1.05;
       if (this.keysHeld.has('ArrowLeft') || this.keysHeld.has('KeyA')) {
         this.aimAngle -= aimRate * rawDt;
       }
@@ -618,7 +719,7 @@ export class GameController {
       }
     }
 
-    // 2) Spacebar power oscillation charge
+    // 2) Spacebar power oscillation charge (fast path without full DOM re-render)
     if (this.isChargingSpace) {
       this.currentPower += this.spaceChargeDir * 0.92 * rawDt;
       if (this.currentPower >= 1) {
@@ -629,7 +730,7 @@ export class GameController {
         this.spaceChargeDir = 1;
       }
       this.strokePullback = this.currentPower * 0.36;
-      this.notifyUI();
+      this.notifyFastTick();
     }
 
     // 3) Crisp forward cue stroke animation before impact
@@ -641,13 +742,12 @@ export class GameController {
         this.executePendingStrike();
       } else {
         const startPull = this.pendingShotPower * 0.36;
-        // Ease-in acceleration into the cue ball!
         const t = this.strokeAnimProgress * this.strokeAnimProgress;
         this.strokePullback = startPull * (1 - t) - 0.015 * t;
       }
     }
 
-    // 4) Step physics engine (with optional slow-motion for physics lab observation)
+    // 4) Step physics engine (fast O(1) idle skip when stationary!)
     const timeScale = this.settings.slowMotion ? 0.32 : 1.0;
     const shotSummary = this.physics.step(rawDt * timeScale);
 
@@ -658,13 +758,16 @@ export class GameController {
     }
 
     if (shotSummary) {
+      this.cachedPreviewKey = '';
       this.handleShotFinished(shotSummary);
     }
 
-    // 6) Sync 3D balls, cue stick, aiming guides, and camera
-    this.scene3d.syncBalls(this.physics.balls);
-    const cue = this.physics.getCueBall();
+    // 6) Sync 3D balls only while moving (or just settled), update cue, aiming guides, and camera
     const ballsMoving = this.physics.isMoving();
+    if (ballsMoving) {
+      this.scene3d.syncBalls(this.physics.balls);
+    }
+    const cue = this.physics.getCueBall();
 
     const showAimAndCue =
       !ballsMoving &&
@@ -684,21 +787,27 @@ export class GameController {
         pullback: this.strokePullback,
       });
 
-      const preview = computeAimPreview(this.physics, this.aimAngle);
-      this.lastAimPreview = preview;
-      const legalIds = getLegalTargetBallIds(this.match, this.physics.balls);
-      const isTargetLegal =
-        !preview ||
-        preview.hitType !== 'ball' ||
-        preview.targetBallId === null ||
-        legalIds.includes(preview.targetBallId);
-
-      // Hide aim assist during AI's turn to keep table clean
+      // Dirty-check aim raycast so stationary frames do ZERO redundant raycasts!
       const assist = this.match.players[this.match.currentPlayer].isAI
         ? 'off'
         : this.settings.aimAssist;
-      this.scene3d.updateAimGuides(preview, assist, isTargetLegal);
+      const previewKey = `${this.aimAngle.toFixed(5)}|${cue.pos.x.toFixed(4)}|${cue.pos.z.toFixed(4)}|${assist}|${this.match.shotCount}`;
+      if (previewKey !== this.cachedPreviewKey) {
+        this.cachedPreviewKey = previewKey;
+        const preview = computeAimPreview(this.physics, this.aimAngle);
+        this.lastAimPreview = preview;
+        const legalIds = getLegalTargetBallIds(this.match, this.physics.balls);
+        const isTargetLegal =
+          !preview ||
+          preview.hitType !== 'ball' ||
+          preview.targetBallId === null ||
+          legalIds.includes(preview.targetBallId);
+
+        this.scene3d.updateAimGuides(preview, assist, isTargetLegal);
+        this.notifyFastTick();
+      }
     } else {
+      this.cachedPreviewKey = '';
       this.scene3d.updateCueStick({
         visible: false,
         cueX: 0,

@@ -1,6 +1,6 @@
 import './ui/styles.css';
 import { AIDifficulty } from './ai/billiardsAI';
-import { GameController } from './game/gameController';
+import { GameController, Locale } from './game/gameController';
 import { AimAssistLevel } from './render/billiardsScene';
 import { ClothTheme } from './render/textures';
 import { GameMode, OpponentMode } from './rules/gameRules';
@@ -14,7 +14,7 @@ const el = <T extends HTMLElement>(id: string): T => {
 const canvasContainer = el<HTMLDivElement>('canvas-container');
 let winModalDismissed = false;
 
-// UI Elements (initialized BEFORE GameController so initial renderHUD callback can safely access them)
+// UI Elements (initialized BEFORE GameController so callbacks can safely access them)
 const p0Slot = el<HTMLDivElement>('p0-slot');
 const p1Slot = el<HTMLDivElement>('p1-slot');
 const p0Name = el<HTMLSpanElement>('p0-name');
@@ -28,8 +28,11 @@ const shotCounter = el<HTMLDivElement>('shot-counter');
 const statusBanner = el<HTMLDivElement>('status-banner');
 const settingsDrawer = el<HTMLElement>('settings-drawer');
 
+const spinPanel = el<HTMLElement>('spin-panel');
 const spinPad = el<HTMLDivElement>('spin-pad');
 const spinDot = el<HTMLDivElement>('spin-dot');
+const btnMobileSpin = el<HTMLButtonElement>('btn-mobile-spin');
+const mobileSpinDot = el<HTMLSpanElement>('mobile-spin-dot');
 const valVertSpin = el<HTMLElement>('val-vert-spin');
 const valSideSpin = el<HTMLElement>('val-side-spin');
 const elevationSlider = el<HTMLInputElement>('elevation-slider');
@@ -45,9 +48,11 @@ const teleSpeed = el<HTMLSpanElement>('tele-speed');
 const teleRpmV = el<HTMLSpanElement>('tele-rpm-v');
 const teleRpmS = el<HTMLSpanElement>('tele-rpm-s');
 
+const btnFineAim = el<HTMLButtonElement>('btn-fine-aim');
 const btnCamera = el<HTMLButtonElement>('btn-camera');
 const lblCamera = el<HTMLSpanElement>('lbl-camera');
 const btnBih = el<HTMLButtonElement>('btn-ball-in-hand');
+const btnConfirmBih = el<HTMLButtonElement>('btn-confirm-bih');
 const btnSlowmo = el<HTMLButtonElement>('btn-slowmo');
 const btnMute = el<HTMLButtonElement>('btn-mute');
 const btnSettings = el<HTMLButtonElement>('btn-settings');
@@ -57,10 +62,37 @@ const winModal = el<HTMLDivElement>('win-modal');
 const winTitle = el<HTMLDivElement>('win-title');
 const winDesc = el<HTMLDivElement>('win-desc');
 
+// Cached DOM keys so hot paths never thrash layout/innerHTML
+let lastLocaleApplied: Locale | null = null;
+let lastP0BallsKey = '';
+let lastP1BallsKey = '';
+let lastPowerPct = -1;
+let lastCutText = '';
+
+function handleFastTick(power: number, cutAngleDeg: number | null): void {
+  const pct = Math.round(power * 100);
+  if (pct !== lastPowerPct) {
+    lastPowerPct = pct;
+    powerFill.style.height = `${pct}%`;
+    powerPct.textContent = `${pct}%`;
+  }
+  const cutText = cutAngleDeg !== null ? `${cutAngleDeg.toFixed(1)}°` : '--';
+  if (cutText !== lastCutText) {
+    lastCutText = cutText;
+    teleCut.textContent = cutText;
+  }
+}
+
 let controllerReady = false;
-const controller = new GameController(canvasContainer, () => {
-  if (controllerReady) renderHUD();
-});
+const controller = new GameController(
+  canvasContainer,
+  () => {
+    if (controllerReady) renderHUD();
+  },
+  (power, cutAngleDeg) => {
+    if (controllerReady) handleFastTick(power, cutAngleDeg);
+  }
+);
 controllerReady = true;
 
 // --- Interactive Spin Pad ---
@@ -90,6 +122,17 @@ spinPad.addEventListener('pointercancel', () => {
   draggingSpin = false;
 });
 
+btnMobileSpin.addEventListener('click', () => {
+  spinPanel.classList.toggle('mobile-open');
+});
+
+// Close mobile spin popover if user starts interacting with 3D table
+canvasContainer.addEventListener('pointerdown', () => {
+  if (spinPanel.classList.contains('mobile-open')) {
+    spinPanel.classList.remove('mobile-open');
+  }
+});
+
 el('btn-spin-reset').addEventListener('click', () => {
   controller.setTipOffset(0, 0);
   controller.setElevation(0);
@@ -108,8 +151,6 @@ el('btn-chalk').addEventListener('click', () => {
 let draggingPowerBar = false;
 function updatePowerFromPointer(clientY: number): void {
   const rect = powerTrack.getBoundingClientRect();
-  // Pulling down or dragging from bottom upward both feel intuitive:
-  // Fill from bottom (0%) to top (100%)
   const ratio = 1 - (clientY - rect.top) / rect.height;
   controller.setPowerFromDrag(Math.max(0, Math.min(1, ratio)));
 }
@@ -132,8 +173,10 @@ powerTrack.addEventListener('pointerup', releasePowerBar);
 powerTrack.addEventListener('pointercancel', releasePowerBar);
 
 // --- Top Controls & Settings Drawer ---
+btnFineAim.addEventListener('click', () => controller.toggleFineAim());
 btnCamera.addEventListener('click', () => controller.cycleCameraMode());
 btnBih.addEventListener('click', () => controller.triggerPracticeBallInHand());
+btnConfirmBih.addEventListener('click', () => controller.confirmBallInHand());
 btnSlowmo.addEventListener('click', () => controller.setSlowMotion(!controller.settings.slowMotion));
 btnMute.addEventListener('click', () => controller.toggleMute());
 btnSettings.addEventListener('click', () => settingsDrawer.classList.toggle('open'));
@@ -164,33 +207,39 @@ el('btn-restart').addEventListener('click', () => {
 });
 
 // Segmented setting buttons
-document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
+const modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-mode]'));
+const oppButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-opp]'));
+const diffButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-diff]'));
+const clothButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-cloth]'));
+const assistButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-assist]'));
+
+modeButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
     winModalDismissed = false;
     controller.startNewMatch(btn.dataset.mode as GameMode, controller.settings.opponent);
   });
 });
 
-document.querySelectorAll<HTMLButtonElement>('[data-opp]').forEach((btn) => {
+oppButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
     winModalDismissed = false;
     controller.startNewMatch(controller.settings.mode, btn.dataset.opp as OpponentMode);
   });
 });
 
-document.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((btn) => {
+diffButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
     controller.setAIDifficulty(btn.dataset.diff as AIDifficulty);
   });
 });
 
-document.querySelectorAll<HTMLButtonElement>('[data-cloth]').forEach((btn) => {
+clothButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
     controller.setClothTheme(btn.dataset.cloth as ClothTheme);
   });
 });
 
-document.querySelectorAll<HTMLButtonElement>('[data-assist]').forEach((btn) => {
+assistButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
     controller.setAimAssist(btn.dataset.assist as AimAssistLevel);
   });
@@ -198,25 +247,28 @@ document.querySelectorAll<HTMLButtonElement>('[data-assist]').forEach((btn) => {
 
 function renderMiniBalls(
   container: HTMLElement,
-  badges: Array<{ id: number; color: string; isStripe: boolean; pocketed: boolean }>
-): void {
+  badges: Array<{ id: number; color: string; isStripe: boolean; pocketed: boolean }>,
+  prevKey: string
+): string {
+  const nextKey = badges.map((b) => `${b.id}:${b.pocketed ? 1 : 0}`).join(',');
+  if (nextKey === prevKey) return prevKey;
   container.innerHTML = badges
     .map(
       (b) =>
         `<div class="mini-ball ${b.isStripe ? 'stripe' : 'solid'} ${b.pocketed ? 'pocketed' : ''}" style="--ball-color:${b.color}"><span>${b.id}</span></div>`
     )
     .join('');
+  return nextKey;
 }
 
-function renderHUD(): void {
-  const { settings, match } = controller;
-  const zh = settings.locale === 'zh';
-
-  // Localized static labels
+function applyLocaleText(locale: Locale): void {
+  const zh = locale === 'zh';
   el('brand-sub').textContent = zh ? '真实3D台球物理引擎' : '3D Rigid-Body Pool Sim';
+  el('lbl-fine').textContent = zh ? '微调' : 'Fine';
   el('lbl-settings').textContent = zh ? '设置' : 'Settings';
   el('lbl-slowmo').textContent = zh ? '慢动作' : 'Slow-Mo';
   el('lbl-bih').textContent = zh ? '摆母球' : 'Move Cue';
+  el('lbl-confirm-bih').textContent = zh ? '确认摆放母球' : 'Confirm Cue Ball';
   el('lbl-drawer-title').textContent = zh ? '比赛与模拟设置' : 'Match & Simulation';
   el('lbl-mode').textContent = zh ? '游戏模式' : 'Game Mode';
   el('lbl-opponent').textContent = zh ? '对战模式' : 'Opponent';
@@ -231,7 +283,7 @@ function renderHUD(): void {
   el('lbl-miscue-hint').textContent = zh ? '红虚线外易滑杆' : 'Outside dashed = miscue';
   el('lbl-elevation').textContent = zh ? '球杆仰角 (扎杆弧线)' : 'Cue Elevation (Massé)';
   el('lbl-chalk').textContent = zh ? '擦巧粉 (K)' : 'Chalk (K)';
-  el('lbl-power').textContent = zh ? '拉杆出球' : 'Shot Power';
+  el('lbl-power').textContent = zh ? '拉杆出球' : 'Power';
   el('lbl-cut').textContent = zh ? '切角' : 'Cut';
   el('lbl-speed').textContent = zh ? '初速' : 'Speed';
   el('lbl-rpm-v').textContent = zh ? '高低转' : 'Top/Draw';
@@ -251,34 +303,37 @@ function renderHUD(): void {
   el('assist-full').textContent = zh ? '完整' : 'Full';
   el('assist-short').textContent = zh ? '短线' : 'Short';
   el('assist-off').textContent = zh ? '拟真关闭' : 'Off';
+}
 
-  // Camera label
+function renderHUD(): void {
+  const { settings, match } = controller;
+  const zh = settings.locale === 'zh';
+
+  if (lastLocaleApplied !== settings.locale) {
+    lastLocaleApplied = settings.locale;
+    applyLocaleText(settings.locale);
+  }
+
+  // Camera & toggle button states
   const camLabels = {
-    shooter: zh ? '击球视角' : 'Shooter Cam',
-    top: zh ? '俯视战术' : 'Top 2D Cam',
+    shooter: zh ? '击球视角' : 'Shooter',
+    top: zh ? '俯视战术' : 'Top 2D',
     free: zh ? '自由环绕' : 'Free Orbit',
   };
   lblCamera.textContent = camLabels[controller.scene3d.cameraMode];
+  btnFineAim.classList.toggle('active', controller.fineAimMode);
   btnSlowmo.classList.toggle('active', settings.slowMotion);
   btnMute.textContent = controller.sound.muted ? '🔇' : '🔊';
   btnBih.style.display = settings.mode === 'practice' ? 'inline-flex' : 'none';
 
-  // Active button states in drawer
-  document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.mode === settings.mode);
-  });
-  document.querySelectorAll<HTMLButtonElement>('[data-opp]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.opp === settings.opponent);
-  });
-  document.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.diff === settings.aiDifficulty);
-  });
-  document.querySelectorAll<HTMLButtonElement>('[data-cloth]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.cloth === settings.clothTheme);
-  });
-  document.querySelectorAll<HTMLButtonElement>('[data-assist]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.assist === settings.aimAssist);
-  });
+  const showConfirmBih = match.ballInHand && controller.canHumanInteract();
+  btnConfirmBih.style.display = showConfirmBih ? 'inline-flex' : 'none';
+
+  modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === settings.mode));
+  oppButtons.forEach((b) => b.classList.toggle('active', b.dataset.opp === settings.opponent));
+  diffButtons.forEach((b) => b.classList.toggle('active', b.dataset.diff === settings.aiDifficulty));
+  clothButtons.forEach((b) => b.classList.toggle('active', b.dataset.cloth === settings.clothTheme));
+  assistButtons.forEach((b) => b.classList.toggle('active', b.dataset.assist === settings.aimAssist));
 
   // Scoreboard
   p0Slot.classList.toggle('active', match.currentPlayer === 0 && match.winner === null);
@@ -290,8 +345,8 @@ function renderHUD(): void {
   p0Group.textContent = controller.getBallGroupLabel(0);
   p1Group.textContent = controller.getBallGroupLabel(1);
 
-  renderMiniBalls(p0Balls, controller.getBallBadgesForPlayer(0));
-  renderMiniBalls(p1Balls, controller.getBallBadgesForPlayer(1));
+  lastP0BallsKey = renderMiniBalls(p0Balls, controller.getBallBadgesForPlayer(0), lastP0BallsKey);
+  lastP1BallsKey = renderMiniBalls(p1Balls, controller.getBallBadgesForPlayer(1), lastP1BallsKey);
 
   modePill.textContent =
     settings.mode === '8ball'
@@ -309,15 +364,15 @@ function renderHUD(): void {
 
   // Status Banner
   statusBanner.classList.remove('foul', 'good');
-  if (match.ballInHand && controller.canHumanInteract()) {
+  if (showConfirmBih) {
     statusBanner.classList.add('good');
     statusBanner.textContent = match.behindHeadString
       ? zh
-        ? '✋ 自由球：请点击开球线后方的台面空位摆放母球'
-        : '✋ Ball in Hand: Click behind the head string to place cue ball'
+        ? '✋ 自由球：拖动/点击开球线后方空位摆放母球'
+        : '✋ Ball in Hand: Drag/click behind the head string to place'
       : zh
-      ? '✋ 自由球：点击台面任意空位摆放母球'
-      : '✋ Ball in Hand: Click any open spot on the table to place cue ball';
+      ? '✋ 自由球：拖动/点击台面任意空位摆放母球'
+      : '✋ Ball in Hand: Drag/click any open spot to place cue ball';
   } else if (match.players[match.currentPlayer].isAI && match.winner === null) {
     statusBanner.textContent = zh ? '🤖 AI 正在分析球局与线路...' : '🤖 AI is lining up its shot...';
   } else if (match.lastOutcome) {
@@ -327,15 +382,23 @@ function renderHUD(): void {
       ? match.lastOutcome.statusMessageZh
       : match.lastOutcome.statusMessage;
   } else {
-    statusBanner.textContent = zh
-      ? '开球！左键拖动瞄准（Shift微调），长按空格或拖动右侧力度条出杆。'
-      : 'Break shot! Drag to aim (Shift for precision), hold Space or drag power bar to shoot.';
+    statusBanner.textContent = controller.scene3d.isMobile
+      ? zh
+        ? '开球！单指拖动瞄准，双指缩放，拖动右侧力度条出杆。'
+        : 'Break! Drag to aim, pinch to zoom, slide power bar to shoot.'
+      : zh
+      ? '开球！左键拖动瞄准（Shift/微调），长按空格或拖动右侧力度条出杆。'
+      : 'Break shot! Drag to aim (Shift/Fine), hold Space or drag power bar to shoot.';
   }
 
-  // Spin Pad visual dot & labels
+  // Spin Pad & Mobile Trigger dot
   const { tipX, tipY } = controller.getTipOffset();
-  spinDot.style.left = `${50 + tipX * 42}%`;
-  spinDot.style.top = `${50 - tipY * 42}%`;
+  const dotLeft = `${50 + tipX * 42}%`;
+  const dotTop = `${50 - tipY * 42}%`;
+  spinDot.style.left = dotLeft;
+  spinDot.style.top = dotTop;
+  mobileSpinDot.style.left = `${50 + tipX * 36}%`;
+  mobileSpinDot.style.top = `${50 - tipY * 36}%`;
 
   const vertLabel =
     Math.abs(tipY) < 0.08
@@ -364,16 +427,14 @@ function renderHUD(): void {
 
   chalkBarFill.style.width = `${Math.round(controller.getChalkLevel() * 100)}%`;
 
-  // Power bar
-  const p = Math.round(controller.getCurrentPower() * 100);
-  powerFill.style.height = `${p}%`;
-  powerPct.textContent = `${p}%`;
-
-  // Telemetry
+  // Power & cut fast sync
   const preview = controller.getLastAimPreview();
-  teleCut.textContent =
-    preview && preview.hitType === 'ball' ? `${preview.cutAngleDeg.toFixed(1)}°` : '--';
+  handleFastTick(
+    controller.getCurrentPower(),
+    preview && preview.hitType === 'ball' ? preview.cutAngleDeg : null
+  );
 
+  // Shot Telemetry
   const tel = controller.getLastTelemetry();
   if (tel) {
     teleSpeed.textContent = `${tel.initialSpeedMs.toFixed(2)} m/s`;
@@ -399,12 +460,5 @@ function renderHUD(): void {
     winModal.classList.add('open');
   }
 }
-
-// Keep live cut-angle telemetry smooth during aiming
-window.setInterval(() => {
-  const preview = controller.getLastAimPreview();
-  teleCut.textContent =
-    preview && preview.hitType === 'ball' ? `${preview.cutAngleDeg.toFixed(1)}°` : '--';
-}, 80);
 
 renderHUD();

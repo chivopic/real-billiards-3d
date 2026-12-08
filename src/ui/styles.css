@@ -24,16 +24,20 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
   background: var(--bg-deep);
   color: var(--text-main);
   font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #app {
   position: relative;
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   overflow: hidden;
+  touch-action: none;
 }
 
 #canvas-container {
@@ -42,6 +46,7 @@ body {
   width: 100%;
   height: 100%;
   cursor: grab;
+  touch-action: none;
 }
 
 #canvas-container.dragging {
@@ -357,6 +362,7 @@ body {
   border: 2px solid rgba(255, 255, 255, 0.35);
   box-shadow: inset -6px -8px 14px rgba(0, 0, 0, 0.26), 0 4px 12px rgba(0, 0, 0, 0.4);
   cursor: crosshair;
+  touch-action: none;
   flex-shrink: 0;
 }
 
@@ -645,16 +651,264 @@ input[type="range"] {
   margin-top: 6px;
 }
 
-@media (max-width: 900px) {
+/* Touch Confirm Ball-in-Hand Button */
+#btn-confirm-bih {
+  position: absolute;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 22px;
+  font-size: 14px;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(14, 165, 233, 0.45);
+  z-index: 25;
+}
+
+/* Mobile Compact Spin Trigger Button (hidden on wide desktop) */
+#btn-mobile-spin {
+  display: none;
+  position: absolute;
+  left: calc(14px + env(safe-area-inset-left, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fffcf4 0%, #ede6d5 62%, #cfc5b0 100%);
+  border: 2.5px solid rgba(255, 255, 255, 0.6);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), inset -4px -5px 9px rgba(0, 0, 0, 0.24);
+  cursor: pointer;
+  z-index: 24;
+  touch-action: manipulation;
+}
+
+.mobile-spin-cross-h,
+.mobile-spin-cross-v {
+  position: absolute;
+  background: rgba(20, 24, 32, 0.22);
+  pointer-events: none;
+}
+
+.mobile-spin-cross-h {
+  left: 14%;
+  right: 14%;
+  top: 50%;
+  height: 1px;
+}
+
+.mobile-spin-cross-v {
+  top: 14%;
+  bottom: 14%;
+  left: 50%;
+  width: 1px;
+}
+
+#mobile-spin-dot {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #d91c2b;
+  border: 1.5px solid #fff;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+@media (max-width: 960px) {
+  .brand-card {
+    display: none;
+  }
   .scoreboard {
     min-width: auto;
     gap: 8px;
     padding: 6px 10px;
   }
-  .brand-card {
+}
+
+/* Portrait & Compact Mobile Layout */
+@media (max-width: 768px) {
+  #top-bar {
+    top: calc(8px + env(safe-area-inset-top, 0px));
+    left: calc(8px + env(safe-area-inset-left, 0px));
+    right: calc(8px + env(safe-area-inset-right, 0px));
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .scoreboard {
+    width: 100%;
+    padding: 5px 10px;
+    gap: 6px;
+  }
+
+  .player-slot {
+    min-width: 0;
+    padding: 3px 6px;
+  }
+
+  .player-name {
+    font-size: 12px;
+  }
+
+  .player-group-label,
+  .shot-counter {
+    font-size: 10px;
+  }
+
+  .top-actions {
+    width: 100%;
+    justify-content: space-between;
+    padding: 4px 6px;
+    gap: 4px;
+  }
+
+  .top-actions .btn {
+    padding: 6px 5px;
+    font-size: 11px;
+    min-width: 0;
+    flex: 1;
+    justify-content: center;
+  }
+
+  #lbl-fine,
+  #lbl-camera,
+  #lbl-slowmo,
+  #lbl-settings {
     display: none;
   }
+
+  #status-banner {
+    top: calc(116px + env(safe-area-inset-top, 0px));
+    max-width: calc(100vw - 20px);
+    padding: 6px 12px;
+    font-size: 11.5px;
+    text-align: center;
+  }
+
   #telemetry-bar {
     display: none;
+  }
+
+  #btn-mobile-spin {
+    display: block;
+  }
+
+  #spin-panel {
+    display: none;
+    left: calc(12px + env(safe-area-inset-left, 0px));
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    width: 224px;
+    padding: 10px 12px;
+    z-index: 26;
+  }
+
+  #spin-panel.mobile-open {
+    display: flex;
+  }
+
+  #power-panel {
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    width: 72px;
+    padding: 8px 6px;
+    gap: 6px;
+  }
+
+  #power-track {
+    width: 30px;
+    height: 146px;
+  }
+
+  #settings-drawer {
+    top: calc(106px + env(safe-area-inset-top, 0px));
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-height: calc(100dvh - 126px);
+    overflow-y: auto;
+  }
+}
+
+/* Landscape Mobile Layout (e.g. 844x390) */
+@media (max-height: 520px) {
+  #top-bar {
+    top: calc(6px + env(safe-area-inset-top, 0px));
+    left: calc(10px + env(safe-area-inset-left, 0px));
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .brand-card,
+  #telemetry-bar {
+    display: none;
+  }
+
+  .scoreboard {
+    padding: 4px 10px;
+    min-width: 240px;
+  }
+
+  .top-actions {
+    width: auto;
+    padding: 4px 6px;
+    gap: 4px;
+  }
+
+  .top-actions .btn {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+
+  #lbl-camera,
+  #lbl-slowmo,
+  #lbl-settings {
+    display: none;
+  }
+
+  #status-banner {
+    top: 72px;
+    padding: 4px 12px;
+    font-size: 11px;
+  }
+
+  #btn-mobile-spin {
+    display: block;
+    width: 52px;
+    height: 52px;
+  }
+
+  #spin-panel {
+    display: none;
+    left: calc(74px + env(safe-area-inset-left, 0px));
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    width: 224px;
+    padding: 10px;
+    z-index: 26;
+  }
+
+  #spin-panel.mobile-open {
+    display: flex;
+  }
+
+  #power-panel {
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    width: 68px;
+    padding: 7px 5px;
+    gap: 4px;
+  }
+
+  #power-track {
+    width: 28px;
+    height: 122px;
+  }
+
+  #settings-drawer {
+    top: 54px;
+    max-height: calc(100dvh - 68px);
+    overflow-y: auto;
   }
 }

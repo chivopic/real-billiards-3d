@@ -31,6 +31,7 @@ export class BilliardsScene {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
+  public readonly isMobile: boolean;
 
   private container: HTMLElement;
   private geometry: TableGeometry;
@@ -39,9 +40,12 @@ export class BilliardsScene {
   private cushionMeshes: THREE.Mesh[] = [];
   private ballMeshes = new Map<number, THREE.Mesh>();
   private shadowMeshes = new Map<number, THREE.Mesh>();
+  private sharedBallGeo: THREE.SphereGeometry;
+  private sharedShadowGeo: THREE.PlaneGeometry;
+  private sharedShadowTex: THREE.CanvasTexture;
   private cueGroup!: THREE.Group;
 
-  // Aiming guide objects
+  // Aiming guide objects (zero-allocation in-place Float32Arrays)
   private aimGroup!: THREE.Group;
   private cueLine!: THREE.Line;
   private targetLine!: THREE.Line;
@@ -63,27 +67,52 @@ export class BilliardsScene {
 
   private currentCamPos = new THREE.Vector3(-2.1, 0.9, 0);
   private currentCamTarget = new THREE.Vector3(0, 0, 0);
+  // Pre-allocated scratch vectors (zero GC allocations per frame!)
+  private readonly _desiredPos = new THREE.Vector3();
+  private readonly _desiredTarget = new THREE.Vector3();
+  private readonly _ndcVec = new THREE.Vector2();
+  private readonly _hitVec = new THREE.Vector3();
   private raycaster = new THREE.Raycaster();
   private clothPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
   constructor(container: HTMLElement, geometry: TableGeometry, initialTheme: ClothTheme = 'tournament_blue') {
     this.container = container;
     this.geometry = geometry;
+    this.isMobile =
+      (typeof window !== 'undefined' &&
+        (window.matchMedia?.('(pointer: coarse)').matches ||
+          /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))) ||
+      false;
+
+    // Shared sphere & contact shadow geometries across all 16 balls
+    this.sharedBallGeo = new THREE.SphereGeometry(
+      BALL.RADIUS,
+      this.isMobile ? 22 : 30,
+      this.isMobile ? 16 : 22
+    );
+    this.sharedShadowGeo = new THREE.PlaneGeometry(BALL.DIAMETER * 1.48, BALL.DIAMETER * 1.48);
+    this.sharedShadowGeo.rotateX(-Math.PI / 2);
+    this.sharedShadowTex = createContactShadowTexture();
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#0c1017');
-    this.scene.fog = new THREE.FogExp2('#0c1017', 0.085);
+    this.scene.fog = new THREE.FogExp2('#0c1017', 0.082);
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.04, 30);
+    const aspect = w / h;
+    this.camera = new THREE.PerspectiveCamera(this.computeFov(aspect), aspect, 0.04, 24);
     this.camera.position.copy(this.currentCamPos);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isMobile || (window.devicePixelRatio || 1) < 2,
+      powerPreference: 'high-performance',
+    });
+    // Cap pixel ratio smartly (1.5x max on mobile = up to 4x fewer fragment pixels!)
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2));
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
 
@@ -96,24 +125,35 @@ export class BilliardsScene {
     this.buildPlacementOverlay();
   }
 
+  private computeFov(aspect: number): number {
+    // Widen vertical FOV automatically on portrait phones so the full table width stays comfortable
+    if (aspect < 0.72) return 58;
+    if (aspect < 1.0) return 50;
+    return 42;
+  }
+
   private setupLighting(): void {
     // Soft lounge ambient fill
     const hemi = new THREE.HemisphereLight('#d6e6ff', '#1b1714', 0.65);
     this.scene.add(hemi);
 
-    // Three overhead tournament table pool lights along the long axis (warm studio white)
-    const lightXs = [-0.78, 0, 0.78];
+    // Overhead tournament table pool lights along the long axis (warm studio white)
+    // Mobile uses 1 central shadow spot + 1 point fill for much faster fragment shaders
+    const lightXs = this.isMobile ? [0] : [-0.78, 0, 0.78];
+    const shadowSize = this.isMobile ? 512 : 1024;
     for (let i = 0; i < lightXs.length; i++) {
-      const spot = new THREE.SpotLight('#fff6e8', i === 1 ? 3.8 : 3.0, 9.5, Math.PI * 0.44, 0.58, 1.35);
+      const isCenter = lightXs[i] === 0;
+      const intensity = this.isMobile ? 5.6 : isCenter ? 3.8 : 3.0;
+      const spot = new THREE.SpotLight('#fff6e8', intensity, 9.5, Math.PI * 0.48, 0.58, 1.3);
       spot.position.set(lightXs[i], 1.72, 0);
       spot.target.position.set(lightXs[i] * 0.75, 0, 0);
-      if (i === 1) {
+      if (isCenter) {
         spot.castShadow = true;
-        spot.shadow.mapSize.width = 2048;
-        spot.shadow.mapSize.height = 2048;
+        spot.shadow.mapSize.width = shadowSize;
+        spot.shadow.mapSize.height = shadowSize;
         spot.shadow.camera.near = 0.5;
-        spot.shadow.camera.far = 4.5;
-        spot.shadow.bias = -0.0005;
+        spot.shadow.camera.far = 4.2;
+        spot.shadow.bias = -0.0006;
       }
       this.scene.add(spot);
       this.scene.add(spot.target);
@@ -328,18 +368,17 @@ export class BilliardsScene {
       this.scene.add(casting);
     }
 
-    // 8) Wooden Table Apron & Tapered Legs
+    // 8) Wooden Table Apron & Tapered Legs (no need to cast shadows below table)
     const apron = new THREE.Mesh(
       new THREE.BoxGeometry(TABLE.LENGTH + RW * 2.5, 0.18, TABLE.WIDTH + RW * 2.5),
       woodMat
     );
     apron.position.y = -0.11;
-    apron.castShadow = true;
     apron.receiveShadow = true;
     this.scene.add(apron);
 
     const legH = TABLE.CLOTH_Y_WORLD - 0.18;
-    const legGeo = new THREE.CylinderGeometry(0.068, 0.048, legH, 16);
+    const legGeo = new THREE.CylinderGeometry(0.068, 0.048, legH, 12);
     const legPositions = [
       [-HL + 0.12, -HW + 0.05],
       [HL - 0.12, -HW + 0.05],
@@ -349,11 +388,10 @@ export class BilliardsScene {
     for (const [lx, lz] of legPositions) {
       const leg = new THREE.Mesh(legGeo, woodMat);
       leg.position.set(lx, -0.18 - legH * 0.5, lz);
-      leg.castShadow = true;
       this.scene.add(leg);
 
       // Brass foot cap
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.051, 0.054, 0.05, 16), brassMat);
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.051, 0.054, 0.05, 12), brassMat);
       foot.position.set(lx, -TABLE.CLOTH_Y_WORLD + 0.025, lz);
       this.scene.add(foot);
     }
@@ -401,14 +439,14 @@ export class BilliardsScene {
     this.aimGroup = new THREE.Group();
 
     const makeLine = (color: string, opacity: number, dashed = false): THREE.Line => {
-      const geo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3(1, 0, 0),
-      ]);
+      const geo = new THREE.BufferGeometry();
+      const positions = new Float32Array(6);
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       const mat = dashed
         ? new THREE.LineDashedMaterial({ color, transparent: true, opacity, dashSize: 0.03, gapSize: 0.02 })
         : new THREE.LineBasicMaterial({ color, transparent: true, opacity });
       const line = new THREE.Line(geo, mat);
+      line.frustumCulled = false;
       this.aimGroup.add(line);
       return line;
     };
@@ -418,7 +456,7 @@ export class BilliardsScene {
     this.deflectLine = makeLine('#99d6ff', 0.65, true);
 
     // Ghost ball impact ring on cloth
-    const ringGeo = new THREE.RingGeometry(BALL.RADIUS * 0.88, BALL.RADIUS * 1.04, 36);
+    const ringGeo = new THREE.RingGeometry(BALL.RADIUS * 0.88, BALL.RADIUS * 1.04, 32);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
       color: '#ffffff',
@@ -431,6 +469,25 @@ export class BilliardsScene {
     this.aimGroup.add(this.ghostRing);
 
     this.scene.add(this.aimGroup);
+  }
+
+  private setLineSegment(
+    line: THREE.Line,
+    x1: number,
+    y: number,
+    z1: number,
+    x2: number,
+    z2: number
+  ): void {
+    const attr = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    arr[0] = x1;
+    arr[1] = y;
+    arr[2] = z1;
+    arr[3] = x2;
+    arr[4] = y;
+    arr[5] = z2;
+    attr.needsUpdate = true;
   }
 
   private buildPlacementOverlay(): void {
@@ -469,8 +526,6 @@ export class BilliardsScene {
   public setClothTheme(theme: ClothTheme): void {
     const { map, bumpMap } = createFeltTextures(theme);
     const feltMat = this.feltMesh.material as THREE.MeshStandardMaterial;
-    feltMat.map?.dispose();
-    feltMat.bumpMap?.dispose();
     feltMat.map = map;
     feltMat.bumpMap = bumpMap;
     feltMat.needsUpdate = true;
@@ -490,49 +545,47 @@ export class BilliardsScene {
   public syncBalls(balls: BallState[]): void {
     const activeIds = new Set(balls.map((b) => b.id));
 
-    // Remove meshes for balls not in current mode (e.g. switching 8-ball -> 9-ball)
+    // Hide/remove meshes for balls not in current mode (e.g. switching 8-ball -> 9-ball)
     for (const [id, mesh] of this.ballMeshes.entries()) {
       if (!activeIds.has(id)) {
-        this.scene.remove(mesh);
+        mesh.visible = false;
         const shadow = this.shadowMeshes.get(id);
-        if (shadow) this.scene.remove(shadow);
-        this.ballMeshes.delete(id);
-        this.shadowMeshes.delete(id);
+        if (shadow) shadow.visible = false;
       }
     }
-
-    const shadowTex = this.shadowMeshes.size === 0 ? createContactShadowTexture() : null;
 
     for (const b of balls) {
       let mesh = this.ballMeshes.get(b.id);
       let shadow = this.shadowMeshes.get(b.id);
 
       if (!mesh) {
-        const geo = new THREE.SphereGeometry(BALL.RADIUS, 36, 28);
         const tex = createBallTexture(b.id);
-        const mat = new THREE.MeshPhysicalMaterial({
-          map: tex,
-          roughness: 0.13,
-          metalness: 0.02,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.05,
-        });
-        mesh = new THREE.Mesh(geo, mat);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
+        const mat = this.isMobile
+          ? new THREE.MeshStandardMaterial({
+              map: tex,
+              roughness: 0.12,
+              metalness: 0.06,
+            })
+          : new THREE.MeshPhysicalMaterial({
+              map: tex,
+              roughness: 0.13,
+              metalness: 0.02,
+              clearcoat: 1.0,
+              clearcoatRoughness: 0.05,
+            });
+        mesh = new THREE.Mesh(this.sharedBallGeo, mat);
+        mesh.castShadow = !this.isMobile;
+        mesh.receiveShadow = !this.isMobile;
         this.scene.add(mesh);
         this.ballMeshes.set(b.id, mesh);
 
-        const sTex = shadowTex ?? createContactShadowTexture();
-        const sGeo = new THREE.PlaneGeometry(BALL.DIAMETER * 1.48, BALL.DIAMETER * 1.48);
-        sGeo.rotateX(-Math.PI / 2);
         const sMat = new THREE.MeshBasicMaterial({
-          map: sTex,
+          map: this.sharedShadowTex,
           transparent: true,
           opacity: 0.72,
           depthWrite: false,
         });
-        shadow = new THREE.Mesh(sGeo, sMat);
+        shadow = new THREE.Mesh(this.sharedShadowGeo, sMat);
         shadow.position.y = 0.0009;
         this.scene.add(shadow);
         this.shadowMeshes.set(b.id, shadow);
@@ -540,14 +593,19 @@ export class BilliardsScene {
 
       const visible = b.state !== 'pocketed';
       mesh.visible = visible;
-      mesh.position.set(b.pos.x, b.pos.y, b.pos.z);
-      mesh.quaternion.set(b.quat.x, b.quat.y, b.quat.z, b.quat.w);
+      if (visible) {
+        mesh.position.set(b.pos.x, b.pos.y, b.pos.z);
+        mesh.quaternion.set(b.quat.x, b.quat.y, b.quat.z, b.quat.w);
+      }
 
       if (shadow) {
-        shadow.visible = visible && b.pos.y > -BALL.RADIUS * 0.6;
-        shadow.position.set(b.pos.x, 0.0009, b.pos.z);
-        const heightFade = Math.max(0, Math.min(1, (b.pos.y + BALL.RADIUS * 0.6) / (BALL.RADIUS * 1.6)));
-        (shadow.material as THREE.MeshBasicMaterial).opacity = 0.72 * heightFade;
+        const showShadow = visible && b.pos.y > -BALL.RADIUS * 0.6;
+        shadow.visible = showShadow;
+        if (showShadow) {
+          shadow.position.set(b.pos.x, 0.0009, b.pos.z);
+          const heightFade = Math.max(0, Math.min(1, (b.pos.y + BALL.RADIUS * 0.6) / (BALL.RADIUS * 1.6)));
+          (shadow.material as THREE.MeshBasicMaterial).opacity = 0.72 * heightFade;
+        }
       }
     }
   }
@@ -592,11 +650,8 @@ export class BilliardsScene {
     this.aimGroup.visible = true;
     const y = 0.003;
 
-    // Main cue line from cue ball to ghost ball
-    this.cueLine.geometry.setFromPoints([
-      new THREE.Vector3(preview.cueStartX, y, preview.cueStartZ),
-      new THREE.Vector3(preview.ghostX, y, preview.ghostZ),
-    ]);
+    // Main cue line from cue ball to ghost ball (zero allocations)
+    this.setLineSegment(this.cueLine, preview.cueStartX, y, preview.cueStartZ, preview.ghostX, preview.ghostZ);
 
     this.ghostRing.position.set(preview.ghostX, y, preview.ghostZ);
     const ringMat = this.ghostRing.material as THREE.MeshBasicMaterial;
@@ -610,29 +665,25 @@ export class BilliardsScene {
       (this.targetLine.material as THREE.LineBasicMaterial).color.set(
         isTargetLegal ? '#42f59b' : '#ff4d5a'
       );
-      this.targetLine.geometry.setFromPoints([
-        new THREE.Vector3(
-          preview.ghostX + preview.targetDirX * BALL.DIAMETER,
-          y,
-          preview.ghostZ + preview.targetDirZ * BALL.DIAMETER
-        ),
-        new THREE.Vector3(
-          preview.ghostX + preview.targetDirX * (BALL.DIAMETER + guideLength),
-          y,
-          preview.ghostZ + preview.targetDirZ * (BALL.DIAMETER + guideLength)
-        ),
-      ]);
+      this.setLineSegment(
+        this.targetLine,
+        preview.ghostX + preview.targetDirX * BALL.DIAMETER,
+        y,
+        preview.ghostZ + preview.targetDirZ * BALL.DIAMETER,
+        preview.ghostX + preview.targetDirX * (BALL.DIAMETER + guideLength),
+        preview.ghostZ + preview.targetDirZ * (BALL.DIAMETER + guideLength)
+      );
 
       if (Math.hypot(preview.cueDeflectDirX, preview.cueDeflectDirZ) > 0.1) {
         this.deflectLine.visible = true;
-        this.deflectLine.geometry.setFromPoints([
-          new THREE.Vector3(preview.ghostX, y, preview.ghostZ),
-          new THREE.Vector3(
-            preview.ghostX + preview.cueDeflectDirX * deflectLength,
-            y,
-            preview.ghostZ + preview.cueDeflectDirZ * deflectLength
-          ),
-        ]);
+        this.setLineSegment(
+          this.deflectLine,
+          preview.ghostX,
+          y,
+          preview.ghostZ,
+          preview.ghostX + preview.cueDeflectDirX * deflectLength,
+          preview.ghostZ + preview.cueDeflectDirZ * deflectLength
+        );
         this.deflectLine.computeLineDistances();
       } else {
         this.deflectLine.visible = false;
@@ -640,14 +691,14 @@ export class BilliardsScene {
     } else if (preview.hitType === 'cushion') {
       this.targetLine.visible = assistLevel === 'full';
       (this.targetLine.material as THREE.LineBasicMaterial).color.set('#74c7ff');
-      this.targetLine.geometry.setFromPoints([
-        new THREE.Vector3(preview.ghostX, y, preview.ghostZ),
-        new THREE.Vector3(
-          preview.ghostX + preview.reboundDirX * 0.42,
-          y,
-          preview.ghostZ + preview.reboundDirZ * 0.42
-        ),
-      ]);
+      this.setLineSegment(
+        this.targetLine,
+        preview.ghostX,
+        y,
+        preview.ghostZ,
+        preview.ghostX + preview.reboundDirX * 0.42,
+        preview.ghostZ + preview.reboundDirZ * 0.42
+      );
       this.deflectLine.visible = false;
     } else {
       this.targetLine.visible = false;
@@ -681,12 +732,13 @@ export class BilliardsScene {
     ballsMoving: boolean,
     ballInHand: boolean
   ): void {
-    const desiredPos = new THREE.Vector3();
-    const desiredTarget = new THREE.Vector3();
+    const desiredPos = this._desiredPos;
+    const desiredTarget = this._desiredTarget;
 
     if (this.cameraMode === 'top' || (ballInHand && this.cameraMode === 'shooter')) {
-      // Crisp overhead tactical view (slightly angled forward so depth feels natural)
-      desiredPos.set(0, 2.55, 0.08);
+      // Crisp overhead tactical view (pulls back slightly on portrait phones so full table fits!)
+      const isPortrait = this.camera.aspect < 0.9;
+      desiredPos.set(0, isPortrait ? 3.25 : 2.55, 0.08);
       desiredTarget.set(0, 0, 0);
     } else if (this.cameraMode === 'free') {
       const r = this.freeDistance;
@@ -700,7 +752,6 @@ export class BilliardsScene {
     } else {
       // Shooter camera
       if (ballsMoving || !cuePos) {
-        // Elevated broadcast follow-action framing while balls roll
         const ux = Math.cos(aimAngle);
         const uz = Math.sin(aimAngle);
         const cx = cuePos ? cuePos.x * 0.25 : 0;
@@ -726,18 +777,19 @@ export class BilliardsScene {
   }
 
   /**
-   * Projects screen client coordinates onto the y = 0 table cloth plane.
+   * Projects screen client coordinates onto the y = 0 table cloth plane (zero allocations).
    */
   public screenToTableXZ(clientX: number, clientY: number): { x: number; z: number } | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
-    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
-    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this._ndcVec.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
 
-    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
-    const hit = new THREE.Vector3();
-    if (this.raycaster.ray.intersectPlane(this.clothPlane, hit)) {
-      return { x: hit.x, z: hit.z };
+    this.raycaster.setFromCamera(this._ndcVec, this.camera);
+    if (this.raycaster.ray.intersectPlane(this.clothPlane, this._hitVec)) {
+      return { x: this._hitVec.x, z: this._hitVec.z };
     }
     return null;
   }
@@ -745,7 +797,9 @@ export class BilliardsScene {
   public resize(): void {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = w / h;
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    this.camera.fov = this.computeFov(aspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   }

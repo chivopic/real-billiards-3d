@@ -311,6 +311,12 @@ export class BilliardsPhysicsEngine {
    * Returns a ShotSummary on the exact frame a shot comes to a complete rest, otherwise null.
    */
   public step(dtSeconds: number): ShotSummary | null {
+    // Fast O(1) idle skip when all balls are resting
+    if (!this.shotInProgress && !this.isMoving()) {
+      this.accumulator = 0;
+      return null;
+    }
+
     const clampedDt = Math.min(dtSeconds, 0.08);
     this.accumulator += clampedDt;
 
@@ -319,6 +325,10 @@ export class BilliardsPhysicsEngine {
       this.stepFixed(fixedDt);
       this.accumulator -= fixedDt;
       this.simTime += fixedDt;
+      if (!this.isMoving()) {
+        this.accumulator = 0;
+        break;
+      }
     }
 
     if (this.shotInProgress && !this.isMoving()) {
@@ -556,13 +566,18 @@ export class BilliardsPhysicsEngine {
     for (let i = 0; i < count; i++) {
       const a = this.balls[i];
       if (a.state === 'pocketed' || a.state === 'dropping') continue;
+      const aStatic = a.state === 'stationary';
 
       for (let j = i + 1; j < count; j++) {
         const b = this.balls[j];
         if (b.state === 'pocketed' || b.state === 'dropping') continue;
+        // Skip pairs where both balls are stationary (huge savings after break!)
+        if (aStatic && b.state === 'stationary') continue;
 
         const dx = b.pos.x - a.pos.x;
+        if (dx >= minDist || dx <= -minDist) continue;
         const dz = b.pos.z - a.pos.z;
+        if (dz >= minDist || dz <= -minDist) continue;
         const distSq = dx * dx + dz * dz;
         if (distSq >= minDistSq || distSq < 1e-12) continue;
 
@@ -648,9 +663,20 @@ export class BilliardsPhysicsEngine {
   private resolveBallCushionCollisions(): void {
     const R = BALL.RADIUS;
     const segments = this.geometry.cushions;
+    // Safe inner playfield rectangle: balls well inside cannot contact any cushion segment
+    const safeInnerX = TABLE.HALF_LENGTH - R - 0.015;
+    const safeInnerZ = TABLE.HALF_WIDTH - R - 0.015;
 
     for (const ball of this.balls) {
       if (ball.state === 'pocketed' || ball.state === 'dropping' || ball.state === 'stationary') {
+        continue;
+      }
+      if (
+        ball.pos.x > -safeInnerX &&
+        ball.pos.x < safeInnerX &&
+        ball.pos.z > -safeInnerZ &&
+        ball.pos.z < safeInnerZ
+      ) {
         continue;
       }
 
@@ -740,12 +766,25 @@ export class BilliardsPhysicsEngine {
 
   private checkPocketDrops(): void {
     const pockets = this.geometry.pockets;
+    const safeX = TABLE.HALF_LENGTH - 0.14;
+    const safeZ = TABLE.HALF_WIDTH - 0.14;
+
     for (const ball of this.balls) {
-      if (ball.state === 'pocketed' || ball.state === 'dropping') continue;
+      if (ball.state === 'pocketed' || ball.state === 'dropping' || ball.state === 'stationary') continue;
+      // Broadphase skip: balls in middle of table cannot be near any of the 6 pockets
+      if (
+        ball.pos.x > -safeX &&
+        ball.pos.x < safeX &&
+        ball.pos.z > -safeZ &&
+        ball.pos.z < safeZ
+      ) {
+        continue;
+      }
 
       for (const pocket of pockets) {
-        const dist = Math.hypot(ball.pos.x - pocket.x, ball.pos.z - pocket.z);
-        if (dist < pocket.dropRadius) {
+        const dx = ball.pos.x - pocket.x;
+        const dz = ball.pos.z - pocket.z;
+        if (dx * dx + dz * dz < pocket.dropRadius * pocket.dropRadius) {
           const entrySpeed = Math.hypot(ball.vel.x, ball.vel.z);
           ball.state = 'dropping';
           ball.pocketIndex = pocket.id;

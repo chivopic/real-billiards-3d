@@ -30,14 +30,24 @@ export const CLOTH_THEMES: Record<
   },
 };
 
+const ballTextureCache = new Map<number, THREE.CanvasTexture>();
+const feltTextureCache = new Map<ClothTheme, { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture }>();
+let sharedBumpTexture: THREE.CanvasTexture | null = null;
+let sharedBumpCanvas: HTMLCanvasElement | null = null;
+let sharedContactShadowTex: THREE.CanvasTexture | null = null;
+let sharedWoodTex: THREE.CanvasTexture | null = null;
+
 /**
- * Generates an equirectangular procedural texture for pool ball 0..15.
+ * Generates (and caches) an equirectangular procedural texture for pool ball 0..15.
  * - Ball 0 (Cue Ball): Warm ivory with 6 authentic Aramith Pro-Cup red "measles" dots
  *   so 3D topspin/backspin/sidespin rotation is vividly visible!
  * - Balls 1..8: Rich solid tournament colors with dual opposite numbered medallions.
  * - Balls 9..15: Warm ivory poles with crisp central color stripe & numbered medallions.
  */
 export function createBallTexture(id: number): THREE.CanvasTexture {
+  const cached = ballTextureCache.get(id);
+  if (cached) return cached;
+
   const width = 512;
   const height = 256;
   const canvas = document.createElement('canvas');
@@ -133,19 +143,57 @@ export function createBallTexture(id: number): THREE.CanvasTexture {
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  texture.anisotropy = 4;
   texture.needsUpdate = true;
+  ballTextureCache.set(id, texture);
   return texture;
 }
 
+function getSharedBump(): { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture } {
+  if (sharedBumpCanvas && sharedBumpTexture) {
+    return { canvas: sharedBumpCanvas, texture: sharedBumpTexture };
+  }
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = 256;
+  bumpCanvas.height = 128;
+  const bCtx = bumpCanvas.getContext('2d')!;
+  const bImg = bCtx.createImageData(256, 128);
+  const data = bImg.data;
+  for (let y = 0; y < 128; y++) {
+    for (let x = 0; x < 256; x++) {
+      const idx = (y * 256 + x) * 4;
+      const weave = ((x + y) % 2 === 0 ? 8 : -8) + (Math.sin(x * 0.9) * 4 + Math.cos(y * 1.1) * 4);
+      const grain = (Math.random() - 0.5) * 26;
+      const val = Math.max(0, Math.min(255, Math.round(128 + weave + grain)));
+      data[idx] = val;
+      data[idx + 1] = val;
+      data[idx + 2] = val;
+      data[idx + 3] = 255;
+    }
+  }
+  bCtx.putImageData(bImg, 0, 0);
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(8, 4);
+
+  sharedBumpCanvas = bumpCanvas;
+  sharedBumpTexture = bumpMap;
+  return { canvas: bumpCanvas, texture: bumpMap };
+}
+
 /**
- * Generates procedural Simonis worsted felt diffuse + bump textures with subtle
+ * Generates (and caches) procedural Simonis worsted felt diffuse + bump textures with subtle
  * cloth grain, studio overhead pool-light falloff, head-string baulk line, and spots.
  */
 export function createFeltTextures(theme: ClothTheme): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
 } {
+  const cached = feltTextureCache.get(theme);
+  if (cached) return cached;
+
   const width = 1024;
   const height = 512;
   const spec = CLOTH_THEMES[theme];
@@ -169,26 +217,7 @@ export function createFeltTextures(theme: ClothTheme): {
   ctx.fillStyle = radGrad;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle worsted weave texture (diffuse & bump)
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = 512;
-  bumpCanvas.height = 256;
-  const bCtx = bumpCanvas.getContext('2d')!;
-  const bImg = bCtx.createImageData(512, 256);
-  const data = bImg.data;
-  for (let y = 0; y < 256; y++) {
-    for (let x = 0; x < 512; x++) {
-      const idx = (y * 512 + x) * 4;
-      const weave = ((x + y) % 2 === 0 ? 8 : -8) + (Math.sin(x * 0.9) * 4 + Math.cos(y * 1.1) * 4);
-      const grain = (Math.random() - 0.5) * 26;
-      const val = Math.max(0, Math.min(255, Math.round(128 + weave + grain)));
-      data[idx] = val;
-      data[idx + 1] = val;
-      data[idx + 2] = val;
-      data[idx + 3] = 255;
-    }
-  }
-  bCtx.putImageData(bImg, 0, 0);
+  const { canvas: bumpCanvas, texture: bumpMap } = getSharedBump();
 
   // Overlay subtle weave onto diffuse cloth
   ctx.save();
@@ -233,20 +262,18 @@ export function createFeltTextures(theme: ClothTheme): {
 
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  map.anisotropy = 4;
 
-  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
-  bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(6, 3);
-
-  return { map, bumpMap };
+  const result = { map, bumpMap };
+  feltTextureCache.set(theme, result);
+  return result;
 }
 
 /**
- * Generates rich dark walnut / mahogany wood grain texture for rails & apron.
+ * Generates (and caches) rich dark walnut / mahogany wood grain texture for rails & apron.
  */
 export function createWoodTexture(): THREE.CanvasTexture {
+  if (sharedWoodTex) return sharedWoodTex;
   const width = 512;
   const height = 256;
   const canvas = document.createElement('canvas');
@@ -279,20 +306,22 @@ export function createWoodTexture(): THREE.CanvasTexture {
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.anisotropy = 4;
+  sharedWoodTex = texture;
   return texture;
 }
 
 /**
- * Soft radial contact shadow decal placed directly beneath each ball on the cloth.
+ * Soft radial contact shadow decal placed directly beneath each ball on the cloth (cached singleton).
  */
 export function createContactShadowTexture(): THREE.CanvasTexture {
-  const size = 128;
+  if (sharedContactShadowTex) return sharedContactShadowTex;
+  const size = 96;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  const grad = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 3, size / 2, size / 2, size / 2);
   grad.addColorStop(0, 'rgba(0, 0, 0, 0.58)');
   grad.addColorStop(0.48, 'rgba(0, 0, 0, 0.26)');
   grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -301,5 +330,6 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
+  sharedContactShadowTex = tex;
   return tex;
 }
