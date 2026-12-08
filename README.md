@@ -11,9 +11,10 @@
 [![Vite](https://img.shields.io/badge/Vite-6.2-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
 [![Vitest](https://img.shields.io/badge/Vitest-10%20Physics%20%26%20Rules%20Tests-6E9F18?logo=vitest&logoColor=white)](https://vitest.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-real--billiards--3d.vercel.app-000000?logo=vercel&logoColor=white)](https://real-billiards-3d.vercel.app)
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fchivopic%2Freal-billiards-3d)
 
-[核心特性](#-核心特性) · [物理模型](#-物理引擎与真实杆法) · [快速开始](#-快速开始) · [操作指南](#-操作指南) · [项目架构](#-项目架构) · [测试验证](#-测试验证)
+[在线试玩](https://real-billiards-3d.vercel.app) · [核心特性](#-核心特性) · [物理模型](#-物理引擎与真实杆法) · [快速开始](#-快速开始) · [操作指南](#-操作指南) · [项目架构](#-项目架构) · [测试验证](#-测试验证)
 
 <br />
 
