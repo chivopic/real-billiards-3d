@@ -263,6 +263,12 @@ export class GameController {
   /** Allows practice mode players to freely pick up and reposition the cue ball anytime */
   public triggerPracticeBallInHand(): void {
     if (this.settings.mode !== 'practice' || this.physics.isMoving()) return;
+    const cue = this.physics.getCueBall();
+    if (cue) {
+      this.hoverPlaceX = cue.pos.x;
+      this.hoverPlaceZ = cue.pos.z;
+      this.hoverPlaceValid = this.physics.isValidBallPosition(cue.pos.x, cue.pos.z, 0, false);
+    }
     this.match.ballInHand = true;
     this.match.behindHeadString = false;
     this.notifyUI();

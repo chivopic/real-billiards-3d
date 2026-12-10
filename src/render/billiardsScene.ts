@@ -15,6 +15,23 @@ import {
 export type CameraMode = 'shooter' | 'top' | 'free';
 export type AimAssistLevel = 'full' | 'short' | 'off';
 
+/** Height threshold above which the suspended overhead lamp fixture is hidden to avoid obstructing the view. */
+const LAMP_HIDE_CAMERA_Y = 1.45;
+
+export function shouldHideOverheadLamp(
+  cameraMode: CameraMode,
+  ballInHand: boolean,
+  currentCamY: number,
+  desiredCamY: number
+): boolean {
+  return (
+    cameraMode === 'top' ||
+    ballInHand ||
+    currentCamY > LAMP_HIDE_CAMERA_Y ||
+    desiredCamY > LAMP_HIDE_CAMERA_Y
+  );
+}
+
 export interface CueVisualState {
   visible: boolean;
   cueX: number;
@@ -38,6 +55,7 @@ export class BilliardsScene {
 
   private feltMesh!: THREE.Mesh;
   private cushionMeshes: THREE.Mesh[] = [];
+  private lampGroup!: THREE.Group;
   private ballMeshes = new Map<number, THREE.Mesh>();
   private shadowMeshes = new Map<number, THREE.Mesh>();
   private sharedBallGeo: THREE.SphereGeometry;
@@ -164,18 +182,18 @@ export class BilliardsScene {
     rimLight.position.set(0, 1.45, -1.6);
     this.scene.add(rimLight);
 
-    // Visual suspended linear overhead billiard lamp fixture (above camera clearance)
-    const lampGroup = new THREE.Group();
+    // Visual suspended linear overhead billiard lamp fixture (hidden automatically on high/overhead cameras)
+    this.lampGroup = new THREE.Group();
     const lampMat = new THREE.MeshStandardMaterial({ color: '#1b1e24', metalness: 0.75, roughness: 0.35 });
     const glowMat = new THREE.MeshBasicMaterial({ color: '#fff8eb' });
     const bar = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.055, 0.24), lampMat);
     bar.position.set(0, 1.85, 0);
-    lampGroup.add(bar);
+    this.lampGroup.add(bar);
     const diffuser = new THREE.Mesh(new THREE.PlaneGeometry(1.82, 0.18), glowMat);
     diffuser.rotation.x = Math.PI / 2;
     diffuser.position.set(0, 1.82, 0);
-    lampGroup.add(diffuser);
-    this.scene.add(lampGroup);
+    this.lampGroup.add(diffuser);
+    this.scene.add(this.lampGroup);
   }
 
   private buildRoomAndTable(theme: ClothTheme): void {
@@ -771,6 +789,15 @@ export class BilliardsScene {
     const alpha = 1 - Math.exp(-Math.min(dt, 0.05) * 7.5);
     this.currentCamPos.lerp(desiredPos, alpha);
     this.currentCamTarget.lerp(desiredTarget, alpha);
+
+    // Hide the overhead lamp fixture whenever the camera is high or in overhead/ball-in-hand view
+    // so the fixture never sits between the camera and the playing surface.
+    this.lampGroup.visible = !shouldHideOverheadLamp(
+      this.cameraMode,
+      ballInHand,
+      this.currentCamPos.y,
+      desiredPos.y
+    );
 
     this.camera.position.copy(this.currentCamPos);
     this.camera.lookAt(this.currentCamTarget);
