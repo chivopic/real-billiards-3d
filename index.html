@@ -69,10 +69,10 @@
             </svg>
           </a>
         </div>
-      </header>
 
-      <!-- Status Notification Banner -->
-      <div class="hud-panel" id="status-banner">开球！拖动画面瞄准，按住空格或拖动右侧力度条出杆。</div>
+        <!-- Status Notification Banner -->
+        <div class="hud-panel" id="status-banner">开球！拖动画面瞄准，按住空格或拖动右侧力度条出杆。</div>
+      </header>
 
       <!-- Touch Confirm Ball-in-Hand Floating Button -->
       <button class="btn primary" id="btn-confirm-bih" style="display: none;">✓ <span id="lbl-confirm-bih">确认摆放母球</span></button>
@@ -205,19 +205,19 @@
       </section>
 
       <!-- Help Modal -->
-      <div class="modal-backdrop" id="help-modal">
+      <div class="modal-backdrop" id="help-modal" tabindex="-1">
         <div class="hud-panel modal-card">
-          <div class="modal-title" id="help-title">操作指南 & 物理特性</div>
+          <div class="modal-title" id="help-title" data-en="Controls &amp; Physics">操作指南 & 物理特性</div>
           <div class="modal-body" id="help-body">
             <div class="shortcut-grid">
-              <span class="kbd">左键拖动</span><span>水平旋转瞄准方向，上下微调视角俯仰</span>
-              <span class="kbd">Shift + 拖动</span><span>5倍超精细微调瞄准</span>
-              <span class="kbd">A / D / ← / →</span><span>键盘精准旋转瞄准</span>
-              <span class="kbd">长按 Space</span><span>平滑蓄力，松开即击球（Esc 取消）</span>
-              <span class="kbd">右侧力度条</span><span>按住拖动拉杆蓄力，松手出杆</span>
-              <span class="kbd">滚轮 / 右键</span><span>缩放距离 / 自由环绕观察球台</span>
-              <span class="kbd">C</span><span>切换视角（击球 / 俯视战术 / 自由环绕）</span>
-              <span class="kbd">K</span><span>给皮头擦巧粉，防止强加塞时滑杆</span>
+              <span class="kbd" data-en="Left drag">左键拖动</span><span data-en="Drag sideways to aim, up or down to tilt.">水平旋转瞄准方向，上下微调视角俯仰</span>
+              <span class="kbd" data-en="Shift + drag">Shift + 拖动</span><span data-en="Aim with 5× finer control.">5倍超精细微调瞄准</span>
+              <span class="kbd">A / D / ← / →</span><span data-en="Fine-tune your aim.">键盘精准旋转瞄准</span>
+              <span class="kbd" data-en="Hold Space">长按 Space</span><span data-en="Charge smoothly. Release to shoot (Esc cancels).">平滑蓄力，松开即击球（Esc 取消）</span>
+              <span class="kbd" data-en="Power bar">右侧力度条</span><span data-en="Drag on the right to charge. Release to shoot.">按住拖动拉杆蓄力，松手出杆</span>
+              <span class="kbd" data-en="Wheel / RMB">滚轮 / 右键</span><span data-en="Scroll to zoom, right-drag to orbit the table.">缩放距离 / 自由环绕观察球台</span>
+              <span class="kbd">C</span><span data-en="Cycle views: Shooter / Top 2D / Free Orbit.">切换视角（击球 / 俯视战术 / 自由环绕）</span>
+              <span class="kbd">K</span><span data-en="Chalk the tip to avoid miscues with heavy spin.">给皮头擦巧粉，防止强加塞时滑杆</span>
             </div>
           </div>
           <div class="modal-actions">
@@ -228,13 +228,13 @@
               rel="noopener noreferrer"
               style="text-decoration: none;"
             >⭐ GitHub</a>
-            <button class="btn primary" id="btn-help-close">开始打球</button>
+            <button class="btn primary" id="btn-help-close" data-en="Start Playing">开始打球</button>
           </div>
         </div>
       </div>
 
       <!-- Winner Modal -->
-      <div class="modal-backdrop" id="win-modal">
+      <div class="modal-backdrop" id="win-modal" tabindex="-1">
         <div class="hud-panel modal-card">
           <div class="modal-title" id="win-title">比赛结束</div>
           <div class="modal-body" id="win-desc"></div>

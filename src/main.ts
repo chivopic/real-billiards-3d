@@ -58,6 +58,11 @@ const btnMute = el<HTMLButtonElement>('btn-mute');
 const btnSettings = el<HTMLButtonElement>('btn-settings');
 const btnHelp = el<HTMLButtonElement>('btn-help');
 const helpModal = el<HTMLDivElement>('help-modal');
+const helpText = Array.from(helpModal.querySelectorAll<HTMLElement>('[data-en]'), (node) => ({
+  node,
+  zh: node.textContent,
+  en: node.dataset.en!,
+}));
 const winModal = el<HTMLDivElement>('win-modal');
 const winTitle = el<HTMLDivElement>('win-title');
 const winDesc = el<HTMLDivElement>('win-desc');
@@ -91,7 +96,8 @@ const controller = new GameController(
   },
   (power, cutAngleDeg) => {
     if (controllerReady) handleFastTick(power, cutAngleDeg);
-  }
+  },
+  () => helpModal.classList.contains('open') || winModal.classList.contains('open')
 );
 controllerReady = true;
 
@@ -180,7 +186,20 @@ btnConfirmBih.addEventListener('click', () => controller.confirmBallInHand());
 btnSlowmo.addEventListener('click', () => controller.setSlowMotion(!controller.settings.slowMotion));
 btnMute.addEventListener('click', () => controller.toggleMute());
 btnSettings.addEventListener('click', () => settingsDrawer.classList.toggle('open'));
-btnHelp.addEventListener('click', () => helpModal.classList.add('open'));
+
+function openModal(modal: HTMLElement): void {
+  if (modal.classList.contains('open')) return;
+  modal.classList.add('open');
+  modal.focus();
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.repeat) return;
+  if (helpModal.classList.contains('open')) helpModal.classList.remove('open');
+  else settingsDrawer.classList.remove('open');
+});
+
+btnHelp.addEventListener('click', () => openModal(helpModal));
 el('btn-help-close').addEventListener('click', () => helpModal.classList.remove('open'));
 helpModal.addEventListener('click', (e) => {
   if (e.target === helpModal) helpModal.classList.remove('open');
@@ -276,7 +295,13 @@ function applyLocaleText(locale: Locale): void {
   el('lbl-cloth').textContent = zh ? '台呢颜色' : 'Cloth Felt';
   el('lbl-assist').textContent = zh ? '瞄准辅助线' : 'Aim Guide';
   el('lbl-restart').textContent = zh ? '重新开局 / 重新摆球' : 'New Rack / Restart';
-  el('lbl-spin-title').textContent = zh ? '母球打点 & 加塞' : 'Cue Tip Spin Lab';
+  const spinTitle = zh ? '母球打点 & 加塞' : 'Cue Tip Spin Lab';
+  el('lbl-spin-title').textContent = spinTitle;
+  btnMobileSpin.title = spinTitle;
+  btnMobileSpin.setAttribute('aria-label', zh ? '母球打点与加塞' : 'Cue tip position and spin');
+  spinPad.title = zh ? '点击或拖动设置高杆/低杆/左右塞' : 'Click or drag to set follow, draw or sidespin';
+  powerTrack.title = zh ? '向下或向上拖动蓄力，松手即出杆' : 'Drag up or down to charge. Release to shoot.';
+  for (const text of helpText) text.node.textContent = zh ? text.zh : text.en;
   el('btn-spin-reset').textContent = zh ? '归中' : 'Reset';
   el('lbl-vert-spin').textContent = zh ? '高低杆:' : 'Follow/Draw:';
   el('lbl-side-spin').textContent = zh ? '加塞:' : 'English:';
@@ -457,7 +482,7 @@ function renderHUD(): void {
       : match.lastOutcome?.statusMessage ?? '';
     el('btn-win-close').textContent = zh ? '查看台面' : 'Inspect Table';
     el('btn-win-rematch').textContent = zh ? '再来一局' : 'Play Again';
-    winModal.classList.add('open');
+    openModal(winModal);
   }
 }
 
