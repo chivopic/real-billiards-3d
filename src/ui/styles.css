@@ -304,7 +304,7 @@ body {
 /* Status Banner */
 #status-banner {
   position: absolute;
-  top: 106px;
+  top: calc(100% + 8px);
   left: 50%;
   transform: translateX(-50%);
   padding: 8px 18px;
@@ -785,7 +785,6 @@ input[type="range"] {
   }
 
   #status-banner {
-    top: calc(116px + env(safe-area-inset-top, 0px));
     max-width: calc(100vw - 20px);
     padding: 6px 12px;
     font-size: 11.5px;
@@ -874,7 +873,6 @@ input[type="range"] {
   }
 
   #status-banner {
-    top: 72px;
     padding: 4px 12px;
     font-size: 11px;
   }

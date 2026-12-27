@@ -69,6 +69,7 @@ export class GameController {
   private lastPointerY = 0;
   private shiftHeld = false;
   public fineAimMode = false;
+  private readonly keyboardEvents = new AbortController();
   private keysHeld = new Set<string>();
   private activePointers = new Map<number, { x: number; y: number }>();
   private lastPinchDist = 0;
@@ -98,7 +99,8 @@ export class GameController {
   constructor(
     canvasContainer: HTMLElement,
     onStateRender?: () => void,
-    onFastTick?: (power: number, cutAngleDeg: number | null) => void
+    onFastTick?: (power: number, cutAngleDeg: number | null) => void,
+    private readonly isModalOpen: () => boolean = () => false
   ) {
     this.canvasContainer = canvasContainer;
     this.onStateRender = onStateRender;
@@ -641,7 +643,33 @@ export class GameController {
 
     window.addEventListener('resize', () => this.scene3d.resize());
 
+    const { signal } = this.keyboardEvents;
+    const keyboardBlocked = () =>
+      document.hidden ||
+      this.isModalOpen() ||
+      document.activeElement?.matches('input, textarea, select, button, a[href], [contenteditable]');
+
+    const cancelCharge = () => {
+      if (!this.isChargingSpace) return;
+      this.isChargingSpace = false;
+      this.currentPower = 0;
+      this.strokePullback = 0;
+      this.notifyFastTick();
+    };
+    const resetKeyboard = () => {
+      this.keysHeld.clear();
+      this.shiftHeld = false;
+      cancelCharge();
+    };
+    window.addEventListener('blur', resetKeyboard, { signal });
+    document.addEventListener('visibilitychange', resetKeyboard, { signal });
+    document.addEventListener('focusin', resetKeyboard, { signal });
+
     window.addEventListener('keydown', (e) => {
+      if (keyboardBlocked()) return resetKeyboard();
+      if (e.code === 'Space') e.preventDefault();
+      // The frame loop handles held keys. A repeat must never restart cancelled input.
+      if (e.repeat) return;
       if (e.key === 'Shift') this.shiftHeld = true;
       this.keysHeld.add(e.code);
 
@@ -649,13 +677,9 @@ export class GameController {
         this.cycleCameraMode();
       } else if (e.code === 'KeyK') {
         this.chalkCue();
-      } else if (e.code === 'Escape' && this.isChargingSpace) {
-        this.isChargingSpace = false;
-        this.currentPower = 0;
-        this.strokePullback = 0;
-        this.notifyUI();
+      } else if (e.code === 'Escape') {
+        cancelCharge();
       } else if (e.code === 'Space') {
-        e.preventDefault();
         if (!this.isChargingSpace && this.canHumanInteract() && !this.match.ballInHand) {
           this.sound.unlock();
           this.isChargingSpace = true;
@@ -663,9 +687,10 @@ export class GameController {
           this.currentPower = 0.06;
         }
       }
-    });
+    }, { signal });
 
     window.addEventListener('keyup', (e) => {
+      if (keyboardBlocked()) return resetKeyboard();
       if (e.key === 'Shift') this.shiftHeld = false;
       this.keysHeld.delete(e.code);
 
@@ -679,7 +704,7 @@ export class GameController {
           this.notifyUI();
         }
       }
-    });
+    }, { signal });
   }
 
   private pointAimTowardScreen(clientX: number, clientY: number): void {
@@ -890,6 +915,7 @@ export class GameController {
   }
 
   public destroy(): void {
+    this.keyboardEvents.abort();
     cancelAnimationFrame(this.rafId);
     this.cancelAITimer();
     this.scene3d.dispose();
